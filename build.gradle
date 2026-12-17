@@ -182,6 +182,9 @@ configurations {
 }
 
 dependencies {
+    implementation project(':resourceflow-automation')
+    jarJar project(':resourceflow-automation')
+    additionalRuntimeClasspath project(':resourceflow-automation')
 
     // CompixelUI 单独安装：开发运行由 Kotlin for Forge 提供 Kotlin；标准版写进发布的 POM，引用 BD 的项目会自动带上它
     implementation "dev.compixel:compixel-neoforge-1.21.1:${compixel_version}"

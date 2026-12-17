@@ -1,0 +1,19 @@
+plugins { id 'java-library'; id 'maven-publish' }
+
+group = 'com.wintercogs.resourceflow'
+version = '0.1.0-dev'
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+jar {
+    manifest.attributes('Automatic-Module-Name': 'com.wintercogs.resourceflow.automation')
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+}
+tasks.register('verifyFlow', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.wintercogs.resourceflow.automation.FlowChecks'
+}
+tasks.named('check') { dependsOn 'verifyFlow' }
+publishing { publications { mavenJava(MavenPublication) { from components.java } } }
