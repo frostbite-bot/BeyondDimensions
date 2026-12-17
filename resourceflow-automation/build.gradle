@@ -1,0 +1,28 @@
+plugins { id 'java-library'; id 'maven-publish' }
+
+dependencies { api project(':storage-core') }
+
+group = 'com.wintercogs.resourceflow'
+version = '0.1.0-dev'
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+jar {
+    manifest.attributes('Automatic-Module-Name': 'com.wintercogs.resourceflow.automation')
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+}
+tasks.register('verifyFlow', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.wintercogs.resourceflow.automation.FlowChecks'
+}
+tasks.register('verifyProviderJobs', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.wintercogs.resourceflow.logistics.ProviderJobChecks'
+}
+tasks.named('check') { dependsOn 'verifyFlow', 'verifyProviderJobs' }
+publishing { publications { mavenJava(MavenPublication) { from components.java } } }
+// These dependency-free Java 21 suites are launched by the explicit JavaExec check tasks.
+tasks.named('test') { failOnNoDiscoveredTests = false }

@@ -1,0 +1,13 @@
+modLoader="javafml"
+loaderVersion="[4,5)"
+license="MIT"
+[[mods]]
+modId="flow_provider_a"
+version="1.0.0"
+displayName="ResourceFlow acceptance: flow_provider_a"
+[[dependencies.flow_provider_a]]
+modId="resourceflow"
+type="required"
+versionRange="[0.1.0-dev,)"
+ordering="AFTER"
+side="BOTH"

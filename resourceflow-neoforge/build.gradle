@@ -1,0 +1,28 @@
+plugins { id 'java-library'; id 'maven-publish' }
+group='com.wintercogs.resourceflow'
+version='0.1.0-dev'
+java { toolchain.languageVersion=JavaLanguageVersion.of(21); withSourcesJar() }
+repositories { maven { url='https://maven.neoforged.net/releases' }; mavenCentral() }
+dependencies {
+    api project(':storage-core')
+    compileOnly('net.neoforged.fancymodloader:loader:4.0.45') { transitive=false }
+    compileOnly('net.neoforged:bus:8.0.5') { transitive=false }
+    compileOnly 'net.neoforged:mergetool:2.0.3:api'
+}
+tasks.named('jar') {
+    manifest.attributes('Automatic-Module-Name':'com.wintercogs.resourceflow.neoforge')
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+}
+publishing { publications { library(MavenPublication) { from components.java } } }
+
+// Separate optional addon artifacts; neither compiles against BD or the other's classes.
+if (providers.gradleProperty('flowGameTest').isPresent()) {
+    ['familyModA', 'familyModB'].each { name ->
+        def addon = sourceSets.create(name)
+        addon.compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        tasks.register(name + 'Jar', Jar) {
+            archiveClassifier = name
+            from addon.output
+        }
+    }
+}

@@ -93,6 +93,8 @@ sourceSets {
     clientDev
 }
 
+// This nested JAR is a real mod. Bind its source separately in ModDev run configurations.
+evaluationDependsOn(':resourceflow-neoforge')
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
@@ -159,6 +161,14 @@ neoForge {
     }
 
     mods {
+        resourceflow { sourceSet(project(':resourceflow-neoforge').sourceSets.main) }
+        if (providers.gradleProperty('flowGameTest').isPresent()) {
+            if (!providers.gradleProperty('flowWithoutProvider').isPresent()) {
+                flow_provider_a { sourceSet(project(':resourceflow-neoforge').sourceSets.familyModA) }
+            }
+            flow_consumer_b { sourceSet(project(':resourceflow-neoforge').sourceSets.familyModB) }
+        }
+
         // define mod <-> source bindings
         // these are used to tell the game which sources are for which mod
         // multi mod projects should define one per mod
@@ -182,6 +192,14 @@ configurations {
 }
 
 dependencies {
+    implementation project(':resourceflow-neoforge')
+    jarJar(project(':resourceflow-neoforge')) { transitive = false }
+    implementation project(':storage-core')
+    jarJar project(':storage-core')
+    additionalRuntimeClasspath project(':storage-core')
+    implementation project(':resourceflow-automation')
+    jarJar project(':resourceflow-automation')
+    additionalRuntimeClasspath project(':resourceflow-automation')
 
     // CompixelUI 单独安装：开发运行由 Kotlin for Forge 提供 Kotlin；标准版写进发布的 POM，引用 BD 的项目会自动带上它
     implementation "dev.compixel:compixel-neoforge-1.21.1:${compixel_version}"
@@ -360,5 +378,27 @@ idea {
     module {
         downloadSources = true
         downloadJavadoc = true
+    }
+}
+
+// Opt-in headless acceptance. The test fixtures are not part of a normal player/dev artifact.
+if (providers.gradleProperty('flowGameTest').isPresent()) {
+    // This acceptance suite needs a real game, not the unrelated optional dev modpack.
+    // The default IDEA runs and the optional all-mods run keep their original dependency set.
+    if (!providers.gradleProperty('flowFullDevRuntime').isPresent()) {
+        def keep = ['kotlin-for-forge'] as Set
+        if (providers.gradleProperty('flowCreateGameTest').isPresent()) keep.add('create')
+        configurations.localRuntime.withDependencies { declared ->
+            declared.removeIf { dependency -> !keep.contains(dependency.name) }
+        }
+    }
+    sourceSets.main.java.srcDir 'src/flowGameTest/java'
+    if (providers.gradleProperty('flowCreateGameTest').isPresent()) {
+        sourceSets.main.java.srcDir 'src/flowCreateGameTest/java'
+        dependencies.add('localRuntime', 'maven.modrinth:create:mc1.21.1-6.0.9')
+    }
+    sourceSets.main.resources.srcDir 'src/flowGameTest/resources'
+    tasks.named('jar') {
+        exclude 'com/wintercogs/beyonddimensions/flowtest/**', 'data/beyonddimensions/structure/flow_fixture.nbt'
     }
 }

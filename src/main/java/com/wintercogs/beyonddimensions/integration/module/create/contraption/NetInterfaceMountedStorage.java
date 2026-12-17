@@ -30,6 +30,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.Optional;
 
 public class NetInterfaceMountedStorage extends MountedItemStorage implements NetInterfaceAccess
@@ -47,7 +48,9 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
             POP_MODE_CODEC.lenientOptionalFieldOf("pop_mode").forGetter(storage -> Optional.empty()),
             FUZZY_MODE_CODEC.lenientOptionalFieldOf("fuzzy_mode").forGetter(storage -> Optional.empty()),
             CONTROL_MODE_CODEC.lenientOptionalFieldOf("control_mode").forGetter(storage -> Optional.empty()),
-            Codec.INT.fieldOf("step_tick").forGetter(NetInterfaceMountedStorage::getStepTick)
+            Codec.INT.fieldOf("step_tick").forGetter(NetInterfaceMountedStorage::getStepTick),
+            KeyAmount.CODEC.listOf().optionalFieldOf("output_kit_cargo", List.of()).forGetter(s -> s.kitCargo),
+            Codec.BOOL.optionalFieldOf("output_kit_paused", false).forGetter(s -> s.kitPaused)
     ).apply(instance, NetInterfaceMountedStorage::decoded));
 
     private final StackHandler stackHandler;
@@ -58,6 +61,8 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
     private int stepTick;
     private boolean valid = true;
     private boolean dirty;
+    private List<KeyAmount> kitCargo = List.of();
+    private boolean kitPaused;
 
     public NetInterfaceMountedStorage(StackHandler stackHandler, StackHandler fakeStackHandler, int netId,
                                       MachineSettings settings, int stepTick)
@@ -80,7 +85,7 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
     private static NetInterfaceMountedStorage decoded(StackHandler stackHandler, StackHandler fakeStackHandler, int netId,
                                                       Optional<MachineSettings> settings, Optional<PopMode> popMode,
                                                       Optional<FuzzyMode> fuzzyMode, Optional<RedStoneControlMode> controlMode,
-                                                      int stepTick)
+                                                      int stepTick, List<KeyAmount> kitCargo, boolean kitPaused)
     {
         MachineSettings resolved = settings.orElseGet(() -> {
             MachineSettings legacy = MachineSettings.EMPTY;
@@ -89,7 +94,10 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
             if (controlMode.isPresent()) legacy = legacy.with(BDMachineSettings.REDSTONE.get(), controlMode.get());
             return legacy;
         });
-        return new NetInterfaceMountedStorage(stackHandler, fakeStackHandler, netId, resolved, stepTick);
+        var mounted = new NetInterfaceMountedStorage(stackHandler, fakeStackHandler, netId, resolved, stepTick);
+        mounted.kitCargo = List.copyOf(kitCargo);
+        mounted.kitPaused = kitPaused;
+        return mounted;
     }
 
     private static <E extends Enum<E>> Codec<E> legacyEnum(Class<E> type)
@@ -282,6 +290,7 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
             copyInto(this.stackHandler, netInterface.getStackHandler());
             copyInto(this.fakeStackHandler, netInterface.getFakeStackHandler());
             netInterface.setSettings(this.settings);
+            netInterface.loadKit(kitCargo, kitPaused);
             netInterface.setNeedsCapabilityUpdate();
             netInterface.setChanged();
             netInterface.onMenuDataChanged();
@@ -290,13 +299,16 @@ public class NetInterfaceMountedStorage extends MountedItemStorage implements Ne
 
     public static NetInterfaceMountedStorage fromBlockEntity(NetInterfaceBlockEntity be)
     {
-        return new NetInterfaceMountedStorage(
+        var mounted = new NetInterfaceMountedStorage(
                 copyOf(be.getStackHandler()),
                 copyOf(be.getFakeStackHandler()),
                 be.getNetId(),
                 be.settings(),
                 be.getStepTick()
         );
+        mounted.kitCargo = be.kitCargo();
+        mounted.kitPaused = be.kitPaused() || !mounted.kitCargo.isEmpty();
+        return mounted;
     }
 
     private static StackHandler copyOf(StackHandler source)

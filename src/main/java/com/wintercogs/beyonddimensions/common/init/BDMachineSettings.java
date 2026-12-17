@@ -65,6 +65,19 @@ public final class BDMachineSettings
                             : Optional.empty())
                     .build());
 
+    public static final DeferredHolder<MachineSetting<?>, MachineSetting<KitMode>> OUTPUT_KIT = SETTINGS.register("output_kit",
+            () -> MachineSetting.enumeration(KitMode.class, KitMode.INDEPENDENT)
+                    .label("ui.beyonddimensions.interface.kit")
+                    .hint("ui.beyonddimensions.interface.kit.hint")
+                    .editor(SettingEditor.toggle(KitMode.TOGETHER, KitMode.INDEPENDENT))
+                    .build());
+
+    public static final DeferredHolder<MachineSetting<?>, MachineSetting<RelativeSide>> KIT_OUTLET = SETTINGS.register("kit_outlet",
+            () -> MachineSetting.enumeration(RelativeSide.class, RelativeSide.FRONT)
+                    .label("ui.beyonddimensions.interface.kit.outlet")
+                    .editor(SettingEditor.cycle(List.of(RelativeSide.values()), side -> SIDE + lowercase(side)))
+                    .build());
+
     /**
      * 按物品种类匹配，不比较组件
      */

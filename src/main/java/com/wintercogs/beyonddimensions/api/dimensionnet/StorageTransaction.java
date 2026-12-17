@@ -1,15 +1,14 @@
 package com.wintercogs.beyonddimensions.api.dimensionnet;
 
 import com.mojang.logging.LogUtils;
+import com.wintercogs.resourceflow.storage.QuantityJournal;
 import com.wintercogs.beyonddimensions.api.dimensionnet.rule.*;
 import com.wintercogs.beyonddimensions.api.storage.key.IStackKey;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
@@ -33,10 +32,6 @@ final class StorageTransaction
     }
 
     private static final RuleFailed RULE_FAILED = new RuleFailed();
-
-    private record Undo(IStackKey<?> key, long previous, boolean existed)
-    {
-    }
 
     private record Effect(UnifiedStorageRules.Entry<?> entry, StorageEffect effect, StorageRequest request, long amount)
     {
@@ -95,11 +90,8 @@ final class StorageTransaction
     private final @Nullable Predicate<IStackKey<?>> admits;
     private final UnifiedStorageRules.Table<InsertRule> insertRules = UnifiedStorageRules.insertTable();
     private final UnifiedStorageRules.Table<ExtractRule> extractRules = UnifiedStorageRules.extractTable();
-    // 相对存储现有数量的增减，按首次变化的顺序
-    private final Map<IStackKey<?>, Long> changes = new LinkedHashMap<>();
-    private final List<Undo> journal = new ArrayList<>();
+    private final QuantityJournal<IStackKey<?>> quantities;
     private final List<Effect> effects = new ArrayList<>();
-    private int slotsInUse;
 
     /**
      * @param admits 只接收最终加入的每种资源都满足它的部分，null 表示不限
@@ -108,7 +100,7 @@ final class StorageTransaction
     {
         this.storage = storage;
         this.admits = admits;
-        this.slotsInUse = storage.slotsInUse();
+        this.quantities = new QuantityJournal<>(storage::storedAmount, storage.slotsInUse());
     }
 
     static boolean hasInsertRule(IStackKey<?> key)
@@ -252,7 +244,7 @@ final class StorageTransaction
     {
         if (units <= 0L)
             return 0L;
-        int mark = journal.size();
+        int mark = quantities.mark();
         int effectMark = effects.size();
         if (apply.test(units))
             return units;
@@ -281,60 +273,24 @@ final class StorageTransaction
     {
         if (amount <= 0L || admits != null && !admits.test(key))
             return 0L;
-        long current = amountOf(key);
-        if (current <= 0L && slotsInUse >= storage.slotMaxSize)
-            return 0L;
-        long room = current >= storage.slotCapacity ? 0L : storage.slotCapacity - current;
-        long added = Math.min(room, amount);
-        if (added > 0L)
-            change(key, added);
-        return added;
+        return quantities.insert(key, amount, storage.slotCapacity, storage.slotMaxSize);
     }
 
     private long remove(IStackKey<?> key, long amount)
     {
-        long removed = Math.min(Math.max(0L, amountOf(key)), amount);
-        if (removed > 0L)
-            change(key, -removed);
-        return removed;
+        return quantities.extract(key, amount);
     }
 
     long amountOf(IStackKey<?> key)
     {
-        return storage.storedAmount(key) + changes.getOrDefault(key, 0L);
-    }
-
-    private void change(IStackKey<?> key, long delta)
-    {
-        long before = amountOf(key);
-        Long previous = changes.get(key);
-        journal.add(new Undo(key, previous == null ? 0L : previous, previous != null));
-        changes.put(key, (previous == null ? 0L : previous) + delta);
-        countSlot(before, before + delta);
+        return quantities.amountOf(key);
     }
 
     private void rollback(int mark, int effectMark)
     {
-        for (int i = journal.size() - 1; i >= mark; i--)
-        {
-            Undo undo = journal.remove(i);
-            long before = amountOf(undo.key());
-            if (undo.existed())
-                changes.put(undo.key(), undo.previous());
-            else
-                changes.remove(undo.key());
-            countSlot(before, amountOf(undo.key()));
-        }
+        quantities.rollback(mark);
         while (effects.size() > effectMark)
             effects.remove(effects.size() - 1);
-    }
-
-    private void countSlot(long before, long after)
-    {
-        if (before <= 0L && after > 0L)
-            slotsInUse++;
-        else if (before > 0L && after <= 0L)
-            slotsInUse--;
     }
 
     /**
@@ -342,21 +298,13 @@ final class StorageTransaction
      */
     void commit()
     {
-        // 先扣后加，种类上限不会在中途被占满
-        for (Map.Entry<IStackKey<?>, Long> change : changes.entrySet())
-        {
-            long amount = -change.getValue();
-            if (amount > 0L && storage.removeWithoutRules(change.getKey(), amount) != amount)
-                LOGGER.error("Storage changed during a transaction; could not remove {} {}", amount, change.getKey());
-        }
-        for (Map.Entry<IStackKey<?>, Long> change : changes.entrySet())
-        {
-            long amount = change.getValue();
-            if (amount > 0L && storage.addWithoutRules(change.getKey(), amount) != 0L)
-                LOGGER.error("Storage changed during a transaction; could not add all of {} {}", amount, change.getKey());
-        }
-        changes.clear();
-        journal.clear();
+        quantities.apply((key, amount) -> {
+            if (storage.removeWithoutRules(key, amount) != amount)
+                LOGGER.error("Storage changed during a transaction; could not remove {} {}", amount, key);
+        }, (key, amount) -> {
+            if (storage.addWithoutRules(key, amount) != 0L)
+                LOGGER.error("Storage changed during a transaction; could not add all of {} {}", amount, key);
+        });
         for (Effect effect : List.copyOf(effects))
         {
             try

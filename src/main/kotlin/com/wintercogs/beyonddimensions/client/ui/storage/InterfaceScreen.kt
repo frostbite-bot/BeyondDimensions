@@ -48,7 +48,18 @@ class InterfaceScreen(menu: NetInterfaceBaseMenu, inventory: Inventory, title: C
                 }
             },
         ) {
-            BdSectionLabel(text.slots)
+            val kit by gameState { container.kitStatus() }
+            val heading = when {
+                kit > 0 -> tr("ui.beyonddimensions.interface.kit.pending", kit)
+                kit == 0 -> tr("ui.beyonddimensions.interface.kit.waiting")
+                kit == -40 -> tr("ui.beyonddimensions.interface.kit.paused")
+                kit < -4 -> tr("ui.beyonddimensions.interface.kit.returning", -4 - kit)
+                kit == -4 -> tr("ui.beyonddimensions.interface.kit.no_target")
+                kit == -3 -> tr("ui.beyonddimensions.interface.kit.rearm")
+                kit == -2 -> tr("ui.beyonddimensions.interface.kit.off")
+                else -> text.slots
+            }
+            BdSectionLabel(heading)
             Spacer(Modifier.height(3.dp))
             for (row in flagRows.indices) {
                 OreSlotGroup {

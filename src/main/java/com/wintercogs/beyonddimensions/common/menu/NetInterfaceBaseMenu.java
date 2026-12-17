@@ -13,6 +13,8 @@ import dev.compixel.forge.sync.MenuAction;
 import dev.compixel.forge.sync.MenuSync;
 import dev.compixel.slots.SlotTransferRoutes;
 import dev.compixel.sync.state.SyncSchema;
+import dev.compixel.sync.state.SyncCodecs;
+import com.wintercogs.beyonddimensions.common.block.entity.NetInterfaceBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -29,7 +31,13 @@ import static com.wintercogs.beyonddimensions.common.init.BDMenus.Net_Interface_
 public class NetInterfaceBaseMenu extends BDBaseMenu implements MachineMenu
 {
     private static final SyncSchema<NetInterfaceBaseMenu> SYNC_SCHEMA =
-            MachineSettingsSync.field(SyncSchema.<NetInterfaceBaseMenu>builder("beyonddimensions:interface", 2)).build();
+            MachineSettingsSync.field(SyncSchema.<NetInterfaceBaseMenu>builder("beyonddimensions:interface", 3))
+                    .field("kit_status", SyncCodecs.INT, m -> m.player.level().isClientSide() ? m.kitStatus
+                                    : m.access instanceof NetInterfaceBlockEntity be ? be.kitStatus() : -1,
+                            (m, value) -> m.kitStatus = value).build();
+
+    private int kitStatus = -1;
+    public int kitStatus() { return kitStatus; }
 
     private static final MenuAction<NetInterfaceBaseMenu, MachineSettingsSync.Change> SET_SETTING = MachineSettingsSync.action();
 

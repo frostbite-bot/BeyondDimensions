@@ -1,5 +1,6 @@
 package com.wintercogs.beyonddimensions.api.storage.handler.impl;
 
+import com.wintercogs.resourceflow.storage.SparseResourceStore;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
 import com.mojang.serialization.DynamicOps;
@@ -46,9 +47,26 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
     }
 
     /* ---------- 内部存储 ---------- */
-    protected final Map<IStackKey<?>, Long> storage = new HashMap<>();
-    protected final ArrayList<IStackKey<?>> slotIndex = new ArrayList<>();
-    protected final Map<IStackKey<?>, Integer> posMap = new HashMap<>();
+    /* Preserve existing live protected views for old BD clients, backed by the one real stock. */
+    private final class Backing extends SparseResourceStore<IStackKey<?>>
+    {
+        Backing() {
+            super(() -> AbstractUnorderedStackHandler.this.slotCapacity,
+                    () -> AbstractUnorderedStackHandler.this.slotMaxSize,
+                    () -> AbstractUnorderedStackHandler.this.zeroPolicy == ZeroPolicy.KEEP_ZERO);
+        }
+        Map<IStackKey<?>, Long> quantities() { return counts; }
+        ArrayList<IStackKey<?>> slots() { return order; }
+        Map<IStackKey<?>, Integer> slotPositions() { return positions; }
+        @Override protected void ensureInIndex(IStackKey<?> key) { AbstractUnorderedStackHandler.this.ensureInIndex(key); }
+        @Override protected void removeFromIndex(IStackKey<?> key) { AbstractUnorderedStackHandler.this.removeFromIndex(key); }
+        void addIndex(IStackKey<?> key) { super.ensureInIndex(key); }
+        void dropIndex(IStackKey<?> key) { super.removeFromIndex(key); }
+    }
+    private final Backing stock = new Backing();
+    protected final Map<IStackKey<?>, Long> storage = stock.quantities();
+    protected final ArrayList<IStackKey<?>> slotIndex = stock.slots();
+    protected final Map<IStackKey<?>, Integer> posMap = stock.slotPositions();
     /**
      * 对外输出用的堆叠（能力按槽位读取时使用），首次读取时才建立，见 {@link #getOutStackByKey}
      */
@@ -262,25 +280,7 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
      */
     private void reconcileAfterZeroPolicyChange()
     {
-        if (this.zeroPolicy != ZeroPolicy.REMOVE_ON_ZERO) return;
-
-        boolean anyChange = false;
-        for (Iterator<Map.Entry<IStackKey<?>, Long>> it = storage.entrySet().iterator(); it.hasNext(); )
-        {
-            Map.Entry<IStackKey<?>, Long> e = it.next();
-            if (e.getValue() <= 0L)
-            {
-                anyChange = true;
-                IStackKey<?> key = e.getKey();
-                it.remove();
-                removeFromIndex(key);
-            }
-        }
-
-        if (anyChange)
-        {
-            onChange();
-        }
+        if (stock.purgeZeros()) onChange();
     }
 
     /* ================= 公共订阅 API ================= */
@@ -453,54 +453,13 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
     {
         if (key == null) return 0L;
 
-        long current = storage.getOrDefault(key, 0L);
-        long target = Math.max(0L, Math.min(amount, slotCapacity));
-        if (target == current) return current;
-
-        if (target == 0L)
+        long current = stock.amountOf(key);
+        long target = stock.setAmount(key, amount);
+        if (target != current)
         {
-            if (zeroPolicy == ZeroPolicy.REMOVE_ON_ZERO)
-            {
-                if (current > 0L || posMap.containsKey(key))
-                {
-                    storage.remove(key);
-                    removeFromIndex(key);
-                    // 修改时间：数量变化
-                    if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-                    {
-                        lastModifiedTimeMap.put(key, nowMillis());
-                    }
-                    onContentChanged(key, current, false);
-                }
-            }
-            else
-            { // 策略为 KEEP_ZERO：保留数量为零的键
-                storage.put(key, 0L);
-                ensureInIndex(key); // ensureInIndex 内部会做“建槽位时间”记录（首次）
-                if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-                {
-                    lastModifiedTimeMap.put(key, nowMillis());
-                }
-                long delta = current; // 全部减少
-                if (delta > 0L) onContentChanged(key, delta, false);
-            }
-            return 0L;
+            if (uiTimestampPolicy == UiTimestampPolicy.AUTO) lastModifiedTimeMap.put(key, nowMillis());
+            onContentChanged(key, Math.abs(target - current), target > current);
         }
-
-        // 以下是 target 大于 0 的情况
-        boolean isNew = (current == 0L) && !posMap.containsKey(key);
-        if (isNew && slotIndex.size() >= slotMaxSize)
-        {
-            return current;
-        }
-        storage.put(key, target);
-        ensureInIndex(key);
-        if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-        {
-            lastModifiedTimeMap.put(key, nowMillis());
-        }
-        long delta = Math.abs(target - current);
-        if (delta > 0L) onContentChanged(key, delta, target > current);
         return target;
     }
 
@@ -564,70 +523,28 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
         long add = Math.max(0L, amount);
         if (add == 0L) return new KeyAmount(key, 0L);
 
-        long current = storage.getOrDefault(key, 0L);
-        boolean needNewSlot = (current == 0L) && !posMap.containsKey(key);
-        if (needNewSlot && slotIndex.size() >= slotMaxSize)
+        long actual = stock.insert(key, add, simulate);
+        if (!simulate && actual > 0L)
         {
-            return new KeyAmount(key, add);
-        }
-
-        long cap = slotCapacity;
-        long room = cap <= current ? 0L : (cap - current);
-        if (room <= 0L) return new KeyAmount(key, add);
-
-        long actual = Math.min(room, add);
-        long leftover = add - actual;
-
-        if (!simulate)
-        {
-            storage.put(key, current + actual);
-            ensureInIndex(key);
-            if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-            {
-                lastModifiedTimeMap.put(key, nowMillis());
-            }
+            if (uiTimestampPolicy == UiTimestampPolicy.AUTO) lastModifiedTimeMap.put(key, nowMillis());
             onContentChanged(key, actual, true);
         }
-        return new KeyAmount(key, leftover);
+        return new KeyAmount(key, add - actual);
     }
 
     private @NotNull KeyAmount extractByKey(IStackKey<?> key, long count, boolean simulate)
     {
-        long current = storage.getOrDefault(key, 0L);
-        if (current <= 0L) return new KeyAmount(key, 0L);
-
-        long take = Math.min(count, current);
-        if (!simulate)
+        // 先写入最后修改时间，移除整个槽时 removeFromIndex 会像以往一样清掉它。
+        long current = stock.amountOf(key);
+        if (!simulate && count > 0 && count >= current && current > 0 && uiTimestampPolicy == UiTimestampPolicy.AUTO)
+            lastModifiedTimeMap.put(key, nowMillis());
+        long actual = stock.extract(key, count, simulate);
+        if (!simulate && actual > 0)
         {
-            long left = current - take;
-            if (left == 0L)
-            {
-                if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-                {
-                    lastModifiedTimeMap.put(key, nowMillis());
-                }
-                if (zeroPolicy == ZeroPolicy.REMOVE_ON_ZERO)
-                {
-                    storage.remove(key);
-                    removeFromIndex(key);
-                }
-                else
-                {
-                    storage.put(key, 0L);
-                    ensureInIndex(key);
-                }
-            }
-            else
-            {
-                storage.put(key, left);
-                if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
-                {
-                    lastModifiedTimeMap.put(key, nowMillis());
-                }
-            }
-            onContentChanged(key, take, false);
+            if (actual < current && uiTimestampPolicy == UiTimestampPolicy.AUTO) lastModifiedTimeMap.put(key, nowMillis());
+            onContentChanged(key, actual, false);
         }
-        return new KeyAmount(key, take);
+        return new KeyAmount(key, actual);
     }
 
     @Override
@@ -730,10 +647,7 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
     public void restore(IStackKey<?> key, long amount)
     {
         if (key == null || key.isEmpty() || amount <= 0L) return;
-        long current = storage.getOrDefault(key, 0L);
-        long next = current + amount;
-        storage.put(key, next < 0L ? Long.MAX_VALUE : next);
-        ensureInIndex(key);
+        stock.restore(key, amount);
         if (uiTimestampPolicy == UiTimestampPolicy.AUTO)
         {
             lastModifiedTimeMap.put(key, nowMillis());
@@ -763,9 +677,7 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
     protected void ensureInIndex(IStackKey<?> key)
     {
         if (posMap.containsKey(key)) return;
-        int idx = slotIndex.size();
-        slotIndex.add(key);
-        posMap.put(key, idx);
+        stock.addIndex(key);
         bucketOf(key.getTypeId()).add(key);
         fuzzyIndex.computeIfAbsent(FuzzyGroup.of(key), g -> new LinkedHashSet<>()).add(key);
         if (tagIndexGeneration == tagGeneration)
@@ -781,16 +693,8 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
 
     protected void removeFromIndex(IStackKey<?> key)
     {
-        Integer pos = posMap.remove(key);
-        if (pos == null) return;
-        int last = slotIndex.size() - 1;
-        if (pos != last)
-        {
-            IStackKey<?> tail = slotIndex.get(last);
-            slotIndex.set(pos, tail);
-            posMap.put(tail, pos);
-        }
-        slotIndex.remove(last);
+        if (!posMap.containsKey(key)) return;
+        stock.dropIndex(key);
         bucketOf(key.getTypeId()).remove(key);
         key2stackMap.remove(key);
         FuzzyGroup group = FuzzyGroup.of(key);
@@ -1049,11 +953,7 @@ public abstract class AbstractUnorderedStackHandler implements IStackHandler
 
         if (amount <= 0L)
         {
-            if (zeroPolicy == ZeroPolicy.KEEP_ZERO && !storage.containsKey(key))
-            {
-                storage.put(key, 0L);
-                ensureInIndex(key);
-            }
+            stock.restoreZero(key);
         }
         else
         {

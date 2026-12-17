@@ -27,6 +27,8 @@ public final class BDMachineTypes
             () -> withSides(MachineType.builder(BDBlocks.NET_INTERFACE), "ui.beyonddimensions.interface.pop.hint")
                     .setting(BDMachineSettings.REDSTONE)
                     .setting(BDMachineSettings.FUZZY)
+                    .setting(BDMachineSettings.OUTPUT_KIT)
+                    .setting(BDMachineSettings.KIT_OUTLET)
                     .build());
 
     public static final DeferredHolder<MachineType, MachineType> NET_HOPPER = TYPES.register("net_hopper",

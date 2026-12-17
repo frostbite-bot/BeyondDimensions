@@ -78,7 +78,8 @@ public interface NetInterfaceAccess extends Machine
     @Override
     default boolean isSettingAvailable(MachineSetting<?> setting)
     {
-        return canConfigureSides() || !MachineSides.isSideSetting(machineType(), setting);
+        return canConfigureSides() || setting != BDMachineSettings.OUTPUT_KIT.get()
+                && setting != BDMachineSettings.KIT_OUTLET.get() && !MachineSides.isSideSetting(machineType(), setting);
     }
 
     @Override
